@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>每日商店服务</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><span class="eyebrow">VALORANT / CN</span><a href="/docs">API 文档 ↗</a></header>
+    <h1>每日商店</h1>
+    <p class="muted">绑定 QQ 账号后查询今日刷新的武器皮肤。</p>
+    <section class="card">
+      <h2>服务账号</h2>
+      <label for="token">用户访问令牌</label>
+      <div class="row"><input id="token" type="password" placeholder="vss_…" autocomplete="off"><button id="connect">连接</button></div>
+      <p id="account" class="muted">请输入管理员分配的用户令牌。</p>
+      <details><summary>首次使用 · 创建用户</summary>
+        <label for="admin">管理员令牌</label><input id="admin" type="password" autocomplete="off" placeholder="vsa_…">
+        <label for="label">用户名称</label><div class="row"><input id="label" maxlength="80" placeholder="例如：我的账号"><button id="create">创建</button></div>
+        <div id="new-token" hidden><label for="issued">请妥善保存用户令牌（仅显示一次）</label><input id="issued" readonly></div>
+      </details>
+    </section>
+    <section id="panel" class="card" hidden>
+      <div class="heading"><h2>QQ 登录</h2><span id="badge" class="badge">待登录</span></div>
+      <p id="login-message" class="muted">使用绑定国服无畏契约的 QQ 扫码。</p>
+      <div class="row actions"><button id="login">QQ 扫码登录</button><button class="secondary" id="logout">解除绑定</button></div>
+      <img id="qr" alt="QQ 登录二维码" hidden>
+      <hr>
+      <div class="heading"><h2>今日商店</h2><button id="shop">查询商店</button></div>
+      <p id="date" class="muted"></p><ul id="skins"></ul>
+    </section>
+    <p id="message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>
