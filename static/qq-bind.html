@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>每日商店 QQ 绑定</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/qq-bind.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>每日商店 QQ 绑定</h1>
+    <section class="card">
+      <p>请使用绑定游戏账号的手机 QQ 扫描网页上的登录码。成功后，把本页生成的确认命令发回原群。</p>
+      <button id="start">获取 QQ 登录码</button>
+      <p id="status" role="status"></p>
+      <img id="qr" alt="QQ 登录二维码" hidden>
+      <div id="confirmation" hidden>
+        <label for="command">请复制整条命令，回到原群 @机器人后发送</label>
+        <div class="row"><input id="command" spellcheck="false" readonly><button id="copy">复制</button></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

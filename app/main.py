@@ -48,6 +48,14 @@ class LoginInfo(BaseModel):
     qq_linked: bool
 
 
+class GroupLoginStart(BaseModel):
+    ticket: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+
+
+class GroupLoginConfirm(BaseModel):
+    code: str = Field(pattern=r"^[0-9a-f]{24}$")
+
+
 class Skin(BaseModel):
     name: str
 
@@ -75,13 +83,14 @@ def create_app(store: UserStore, admin_token: str, max_active: int = 32) -> Fast
     @app.middleware("http")
     async def response_headers(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/api/") or request.url.path == "/":
+        if request.url.path.startswith("/api/") or request.url.path in {"/", "/qq-bind"}:
             response.headers["Cache-Control"] = "no-store"
-        if request.url.path == "/":
+        if request.url.path in {"/", "/qq-bind"}:
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; img-src 'self' blob:; object-src 'none'; "
                 "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
             )
+            response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
@@ -152,6 +161,42 @@ def create_app(store: UserStore, admin_token: str, max_active: int = 32) -> Fast
             raise fail(404, "qr_unavailable", "二维码尚未生成或已失效")
         return Response(png, media_type="image/png")
 
+    @app.post("/api/v1/qq/group/ticket", tags=["QQ 群绑定"])
+    def group_ticket(user=Depends(require_user)):
+        return {"ticket": manager.group_ticket(user["id"])}
+
+    @app.post("/api/v1/qq/group/start", tags=["QQ 群绑定"])
+    def group_start(body: GroupLoginStart):
+        try:
+            browser_token = manager.group_start(body.ticket)
+        except RuntimeError as exc:
+            if str(exc) == "busy":
+                raise fail(429, "login_busy", "登录服务繁忙，请稍后重试") from exc
+            raise
+        if not browser_token:
+            raise fail(404, "ticket_expired", "入口已过期，请回群里发送 /瓦 登录")
+        return {"browser_token": browser_token}
+
+    @app.get("/api/v1/qq/group/status", tags=["QQ 群绑定"])
+    def group_status(token: str = Depends(get_token)):
+        status = manager.group_status(token)
+        if status is None:
+            raise fail(404, "login_expired", "扫码会话已失效，请重新打开绑定入口")
+        return status
+
+    @app.get("/api/v1/qq/group/qr", tags=["QQ 群绑定"], response_class=Response)
+    def group_qr(token: str = Depends(get_token)):
+        png = manager.group_qr(token)
+        if not png:
+            raise fail(404, "qr_unavailable", "扫码状态已更新或二维码已失效")
+        return Response(png, media_type="image/png")
+
+    @app.post("/api/v1/qq/group/confirm", tags=["QQ 群绑定"])
+    def group_confirm(body: GroupLoginConfirm, user=Depends(require_user)):
+        if not manager.group_confirm(user["id"], body.code):
+            raise fail(409, "confirmation_invalid", "确认码无效或已过期，请使用自己扫码页面里的确认命令。")
+        return {"ok": True}
+
     @app.delete("/api/v1/qq/session", tags=["QQ 登录"])
     def logout(user=Depends(require_user)):
         manager.logout(user["id"])
@@ -187,6 +232,10 @@ def create_app(store: UserStore, admin_token: str, max_active: int = 32) -> Fast
     @app.get("/", include_in_schema=False)
     def home():
         return FileResponse(static / "index.html")
+
+    @app.get("/qq-bind", include_in_schema=False)
+    def qq_bind():
+        return FileResponse(static / "qq-bind.html")
 
     return app
 

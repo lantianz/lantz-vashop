@@ -57,9 +57,9 @@ class ServiceTest(unittest.TestCase):
         data = response.json()
         return data['id'], self.headers(data['token'])
 
-    def wait_for(self, headers, state):
+    def wait_for(self, headers, state, path='/api/v1/qq/login'):
         for _ in range(100):
-            result = self.client.get('/api/v1/qq/login', headers=headers).json()
+            result = self.client.get(path, headers=headers).json()
             if result['state'] == state:
                 return result
             time.sleep(.02)
@@ -112,6 +112,49 @@ class ServiceTest(unittest.TestCase):
                 time.sleep(.02)
             self.assertEqual(manager.running, 0)
         self.assertIsNone(self.store.get(user)['qq_auth'])
+
+    def test_group_scans_require_confirmation_by_the_intended_member(self):
+        user_a, a = self.register('Alice')
+        user_b, b = self.register('Bob')
+        group = '/api/v1/qq/group'
+        ticket_a = self.client.post(group + '/ticket', headers=a).json()['ticket']
+        ticket_b = self.client.post(group + '/ticket', headers=b).json()['ticket']
+        other_scan, a_scan, b_scan = map(FakeSession, ['other-scan', 'qq-a', 'qq-b'])
+        with patch('app.login.LoginSession', side_effect=[other_scan, a_scan, b_scan]):
+            def begin(ticket):
+                response = self.client.post(group + '/start', json={'ticket': ticket})
+                self.assertEqual(response.status_code, 200)
+                return self.headers(response.json()['browser_token'])
+
+            other_browser = begin(ticket_a)
+            a_browser = begin(ticket_a)
+            b_browser = begin(ticket_b)
+            self.wait_for(other_browser, 'waiting', group + '/status')
+            self.wait_for(a_browser, 'waiting', group + '/status')
+            self.assertEqual(self.client.get(group + '/qr', headers=a_browser).content, b'qq-a')
+            self.assertEqual(self.client.get(group + '/qr', headers=other_browser).content, b'other-scan')
+            self.assertEqual(self.client.get(group + '/status', headers=self.headers(ticket_a)).status_code, 404)
+            other_scan.confirm.set()
+            other_code = self.wait_for(other_browser, 'success', group + '/status')['confirmation']
+            self.assertIsNone(self.store.get(user_a)['qq_auth'])
+            self.assertEqual(self.client.get('/api/v1/shop/today', headers=a).status_code, 409)
+            self.assertEqual(self.client.post(group + '/confirm', headers=b, json={'code': other_code}).status_code, 409)
+            a_scan.confirm.set()
+            b_scan.confirm.set()
+            a_code = self.wait_for(a_browser, 'success', group + '/status')['confirmation']
+            b_code = self.wait_for(b_browser, 'success', group + '/status')['confirmation']
+            self.assertNotEqual(a_code, other_code)
+            self.assertEqual(self.client.post(group + '/confirm', headers=a, json={'code': b_code}).status_code, 409)
+            self.assertEqual(self.client.post(group + '/confirm', headers=a, json={'code': a_code}).status_code, 200)
+            self.assertEqual(self.client.post(group + '/confirm', headers=b, json={'code': b_code}).status_code, 200)
+            for used_code in [a_code, other_code]:
+                self.assertEqual(self.client.post(group + '/confirm', headers=a, json={'code': used_code}).status_code, 409)
+            self.assertEqual(self.client.post(group + '/start', json={'ticket': ticket_a}).status_code, 404)
+        self.assertEqual(self.store.read_auth(self.store.get(user_a))['userId'], 'qq-a')
+        self.assertEqual(self.store.read_auth(self.store.get(user_b))['userId'], 'qq-b')
+        with patch('app.main.fetch_today_shop', side_effect=lambda auth: [auth['userId']]):
+            self.assertEqual(self.client.get('/api/v1/shop/today', headers=a).json()['skins'], [{'name': 'qq-a'}])
+            self.assertEqual(self.client.get('/api/v1/shop/today', headers=b).json()['skins'], [{'name': 'qq-b'}])
 
 
 if __name__ == '__main__':
