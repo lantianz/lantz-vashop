@@ -119,15 +119,6 @@ class GroupFragment:
 class GroupFragments:
     def __init__(self) -> None:
         self.fragments: dict[GroupKey, list[GroupFragment]] = {}
-        self.member_names: dict[GroupKey, str] = {}
-
-    def remember_name(self, key: GroupKey, name: str) -> None:
-        if not name or name == key[-1]:
-            return
-        self.member_names.pop(key, None)
-        if len(self.member_names) >= MAX_ORIGINS:
-            del self.member_names[next(iter(self.member_names))]
-        self.member_names[key] = name[:80]
 
     def remember(self, key: GroupKey, query_id: int, text: str) -> None:
         now = monotonic()

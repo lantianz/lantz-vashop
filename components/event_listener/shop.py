@@ -105,7 +105,6 @@ class ShopListener(EventListener):
         if bot_uuid:
             plugin = cast(LantzVaShop, self.plugin)
             key = group_key(context, bot_uuid, event)
-            plugin.group_fragments.remember_name(key, event.message_event.sender.get_name().strip())
             if all(isinstance(part, (Plain, Source)) for part in event.message_chain):
                 text = "".join(part.text for part in event.message_chain if isinstance(part, Plain)).strip()
                 if text and not text.startswith(("/", "!", "！", "。")):
@@ -304,17 +303,19 @@ class ShopCommands:
             await reply(context, "今日商店暂无商品。")
             return
         owner = ""
-        if not other:
-            owner = event.message_event.sender.get_name().strip()
-        elif isinstance(event, events.GroupNormalMessageReceived):
-            owner = next((part.display.strip() for part in event.message_chain
-                          if isinstance(part, At) and str(part.target) == target and part.display), "")
-            scope, bot, group, _ = group_key(context, bot_uuid, event)
-            owner = owner or plugin.group_fragments.member_names.get((scope, bot, group, target), "")
-        if owner == target:
-            owner = ""
-        if not owner and account.career_profile and (not other or account.share_career):
-            owner = account.career_profile.name
+        if not other or account.share_career:
+            profile = account.career_profile
+            if not profile or not profile.name:
+                try:
+                    profile, _, _ = await load_career(account.credentials, 0)
+                except (aiohttp.ClientError, TimeoutError, ShopError, ValueError, TypeError, AttributeError):
+                    profile = None
+                latest = await plugin.load_account(account_key(bot_uuid, target))
+                if latest.credentials != account.credentials:
+                    raise ShopError("账号绑定已更新，请重新查询。")
+                if other and not latest.share_career:
+                    profile = None
+            owner = profile.name if profile else ""
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         try:
             response = MessageChain([image_message(await shop_card(skins, today, owner))])
@@ -375,7 +376,7 @@ class ShopCommands:
             await reply(context, NEED_LOGIN)
             return
         if command == "/瓦状态" and account.career_profile:
-            await reply(context, profile_status(account.career_profile, "无畏契约账号"))
+            await reply(context, profile_status(account.career_profile))
             return
         if target in plugin.pending_analysis:
             await reply(context, "该账号已有战绩查询正在进行，请稍后再试。")
@@ -403,7 +404,7 @@ class ShopCommands:
                     await plugin.save_account(target, latest)
 
             if command != "/瓦战绩":
-                await reply(context, profile_status(profile, "角色同步完成" if count else "无畏契约账号"))
+                await reply(context, profile_status(profile, "角色同步完成" if count else ""))
                 return
             if not matches:
                 await reply(context, "暂无近期竞技或匹配记录。")

@@ -57,7 +57,7 @@ def compact_summary(stats: dict) -> str:
     )
 
 
-def profile_status(profile: Profile, title: str) -> str:
+def profile_status(profile: Profile, title: str = "") -> str:
     lines = [title, profile.name, profile.tier, f"账号等级 {profile.level}" if profile.level else "", profile.summary]
     return "\n".join(line for line in lines if line)
 
