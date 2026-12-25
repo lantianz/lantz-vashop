@@ -5,7 +5,7 @@
 ## 安装
 
 1. 使用 LangBot **4.12.4 或更新版本**，并启用 Plugin Runtime。
-2. 在 LangBot 的「插件管理」选择「本地安装」，上传 [lantianz-LantzVaShop-0.4.1.lbpkg](https://github.com/lantianz/lantz-vashop/releases/download/langbot-v2-v0.4.1/lantianz-LantzVaShop-0.4.1.lbpkg)。也可以在「从 GitHub 安装」中选择 `lantianz/lantz-vashop` 的 `langbot-v2-v0.4.1` Release。
+2. 在 LangBot 的「插件管理」选择「本地安装」，上传 [lantianz-LantzVaShop-0.4.2.lbpkg](https://github.com/lantianz/lantz-vashop/releases/download/langbot-v2-v0.4.2/lantianz-LantzVaShop-0.4.2.lbpkg)。也可以在「从 GitHub 安装」中选择 `lantianz/lantz-vashop` 的 `langbot-v2-v0.4.2` Release。
 3. 授予插件存储和主动发送消息权限，到机器人的「消息策略」启用插件。群聊按机器人的消息触发规则输入命令，例如 `@机器人 /每日商店 @群成员`。在 LangBot 的「命令前缀」里保留默认的 `!`，让这里的斜杠指令进入普通消息流程。
 4. 私聊机器人，输入 `/瓦 qq` 或 `/瓦 wx`，用本人已绑定国服账号的 QQ 或微信扫码确认。
 
@@ -43,7 +43,7 @@
 
 使用已有的绑定即可查询。如果掌瓦提示凭证失效，使用原登录方式重新扫码。
 
-`/瓦战绩` 用一条文字消息发送战报，包含战绩汇总、英雄表现、地图表现、近期走势、记分板覆盖和开黑队友排行。配置「战绩分析模型」并授予「调用模型」权限后，AI 点评和训练建议会附在同一条消息末尾。模型会收到段位、战绩汇总，以及共同出场至少两次的好友游戏昵称（含掌瓦记分板提供的 `#ID`）和统计数据。模型未配置或调用失败时仍可查看统计。
+`/瓦战绩` 发送一张白底黑字的战报，包含战绩汇总、英雄表现、地图表现、近期走势、记分板覆盖和开黑队友排行。图片无法生成或发送时会改发文字。配置「战绩分析模型」并授予「调用模型」权限后，AI 点评和训练建议会附在战报末尾。模型会收到段位、战绩汇总，以及共同出场至少两次的好友游戏昵称（含掌瓦记分板提供的 `#ID`）和统计数据。模型未配置或调用失败时仍可查看统计。
 
 从旧版升级后，请在「插件」→ LantzVaShop →「插件权限」确认已授予「调用模型」。如果战报提示模型调用失败，可在 LangBot 的模型设置中找到插件所选模型，打开编辑界面并点击「测试」。
 

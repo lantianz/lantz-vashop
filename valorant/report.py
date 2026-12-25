@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+from io import BytesIO
 from typing import TYPE_CHECKING
 
 from langbot_plugin.api.entities.builtin.provider.message import Message
+from PIL import Image, ImageDraw, ImageFont
 
+from .cards import FONT
 from .career import Profile
 
 if TYPE_CHECKING:
@@ -32,6 +35,7 @@ ANALYSIS_TITLE = re.compile(
     re.IGNORECASE,
 )
 MAX_ANALYSIS_LENGTH = 1200
+WRAP_TOKEN = re.compile(r"(?:#?[A-Za-z0-9][A-Za-z0-9_./%+\-]*|.)[，。！？；：、）】」》…]*")
 
 
 def display(value: object, suffix: str = "") -> str:
@@ -58,32 +62,99 @@ def profile_status(profile: Profile, title: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def report_text(profile: Profile, stats: dict, analysis: str) -> str:
+def report_sections(profile: Profile, stats: dict, analysis: str) -> list[tuple[str, list[str]]]:
     metadata = " · ".join(part for part in (
         profile.name, profile.tier, f"{profile.level} 级" if profile.level else "",
     ) if part)
-    lines = [line for line in ("无畏契约战绩报告", metadata, compact_summary(stats)) if line]
+    overview = [metadata, ""] if metadata else []
+    overview.extend(compact_summary(stats).splitlines())
+    sections = [("无畏契约战绩报告", overview)]
     if stats["agents"]:
-        lines.extend(["", "英雄表现"])
-        for name, row in list(stats["agents"].items())[:5]:
-            lines.append(f"{name}  {row['games']} 场 · 胜率 {display(row['win_rate'], '%')}"
-                         f" · KDA {display(row['ratio'])} · ACS {display(row['acs'])}")
+        sections.append(("英雄表现", [
+            f"{name}  {row['games']} 场 · 胜率 {display(row['win_rate'], '%')}"
+            f" · KDA {display(row['ratio'])} · ACS {display(row['acs'])}"
+            for name, row in list(stats["agents"].items())[:5]
+        ]))
     if stats["maps"]:
-        lines.extend(["", "地图表现"])
-        for name, row in list(stats["maps"].items())[:8]:
-            lines.append(f"{name}  {row['games']} 场 · 胜率 {display(row['win_rate'], '%')}")
+        sections.append(("地图表现", [
+            f"{name}  {row['games']} 场 · 胜率 {display(row['win_rate'], '%')}"
+            for name, row in list(stats["maps"].items())[:8]
+        ]))
+    coverage = f"已取得 {stats['detail_count']}/{stats['games']} 场记分板"
     if stats["recent"]:
-        lines.extend(["", "近期走势（由近到远）", " · ".join(stats["recent"])])
-    lines.extend(["", f"已取得 {stats['detail_count']}/{stats['games']} 场记分板"])
+        sections.append(("近期走势（由近到远）", [" · ".join(stats["recent"]), coverage]))
+    else:
+        sections.append(("", [coverage]))
     if stats["friends"]:
-        lines.extend(["", "开黑队友排行（共同出场至少两次）"])
-        for index, friend in enumerate(stats["friends"], 1):
-            lines.append(f"{index}. {friend['name']}  {friend['games']} 场 · KDA {display(friend['ratio'])}"
-                         f" · ACS {display(friend['acs'])} · 爆头率 {display(friend['headshot'], '%')}"
-                         f" · 综合分 {display(friend['score'])}")
+        sections.append(("开黑队友排行（共同出场至少两次）", [
+            f"{index}. {friend['name']}\n{friend['games']} 场 · KDA {display(friend['ratio'])}"
+            f" · ACS {display(friend['acs'])}\n爆头率 {display(friend['headshot'], '%')}"
+            f" · 综合分 {display(friend['score'])}"
+            for index, friend in enumerate(stats["friends"], 1)
+        ]))
     if analysis:
-        lines.extend(["", "AI 战绩分析", analysis])
-    return "\n".join(lines)
+        sections.append(("AI 战绩分析", [analysis]))
+    return sections
+
+
+def report_text(profile: Profile, stats: dict, analysis: str) -> str:
+    return "\n\n".join("\n".join([heading, *rows] if heading else rows)
+                       for heading, rows in report_sections(profile, stats, analysis))
+
+
+def wrap_line(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
+    lines: list[str] = []
+    line = ""
+    for token in WRAP_TOKEN.findall(text.strip()):
+        # Split a single long word only when it cannot fit on a line of its own.
+        parts = token if font.getlength(token) > width else (token,)
+        for part in parts:
+            if line and font.getlength(line + part) > width:
+                lines.append(line.rstrip())
+                line = ""
+            line += part if line else part.lstrip()
+    if line.strip():
+        lines.append(line.rstrip())
+    return lines
+
+
+def render_report(profile: Profile, stats: dict, analysis: str) -> bytes:
+    width, margin = 880, 56
+    content_width = width - 2 * margin
+    title_font = ImageFont.truetype(str(FONT), 48)
+    body_font = ImageFont.truetype(str(FONT), 32)
+    draw_lines: list[tuple[int, str, ImageFont.FreeTypeFont, int]] = []
+    dividers: list[int] = []
+    y = margin
+    for index, (heading, rows) in enumerate(report_sections(profile, stats, analysis)):
+        if index:
+            y += 16
+            dividers.append(y)
+            y += 24
+        if heading:
+            heading_font = body_font if index else title_font
+            for line in wrap_line(heading, heading_font, content_width):
+                draw_lines.append((y, line, heading_font, 1))
+                y += heading_font.size + 12
+            y += 10
+        for row in rows:
+            for paragraph in row.split("\n"):
+                if not paragraph.strip():
+                    y += 14
+                for line in wrap_line(paragraph, body_font, content_width):
+                    draw_lines.append((y, line, body_font, 0))
+                    y += 47
+            y += 5
+
+    canvas = Image.new("L", (width, y + margin), "white")
+    draw = ImageDraw.Draw(canvas)
+    for y in dividers:
+        draw.line((margin, y, width - margin, y), fill="#dddddd", width=2)
+    for y, line, font, stroke in draw_lines:
+        draw.text((margin, y), line, font=font, fill="black", anchor="lt", stroke_width=stroke)
+    buffer = BytesIO()
+    canvas.save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
 def final_analysis(body: str) -> str:

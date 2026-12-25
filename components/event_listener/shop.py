@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import re
@@ -19,7 +20,7 @@ from valorant.career import DEFAULT_MATCHES, MAX_MATCHES, load_career, summarize
 from valorant.client import LoginExpired, ShopError, client, fetch_shop
 from valorant.login import QQ_CALLBACK, QR_SECONDS, QQLogin, WeChatLogin
 from valorant.plugin import Account, LantzVaShop, account_key, matching_skins, skin_list
-from valorant.report import analyze, compact_summary, profile_status, report_text
+from valorant.report import analyze, compact_summary, profile_status, render_report, report_text
 
 logger = logging.getLogger(__name__)
 NEED_LOGIN = "请先私聊机器人发送 /瓦 绑定国服无畏契约账号。"
@@ -317,7 +318,11 @@ class ShopListener(EventListener):
             latest = await plugin.load_account(target)
             if latest.credentials != account.credentials or (other and not latest.share_career):
                 raise ShopError("账号绑定或共享状态已更新，请重新查询。")
-            await reply(context, report_text(profile, stats, analysis))
+            try:
+                image = image_message(await asyncio.to_thread(render_report, profile, stats, analysis))
+                await context.reply(MessageChain([image]))
+            except (ActionCallError, OSError, ValueError, ShopError):
+                await reply(context, report_text(profile, stats, analysis))
         finally:
             plugin.pending_analysis.discard(target)
 
