@@ -5,7 +5,7 @@
 ## 安装
 
 1. 使用 LangBot **4.12.4 或更新版本**，并启用 Plugin Runtime。
-2. 在 LangBot 的「插件管理」选择「本地安装」，上传 [lantianz-LantzVaShop-0.2.0.lbpkg](https://github.com/lantianz/lantz-vashop/releases/download/langbot-v2-v0.2.0/lantianz-LantzVaShop-0.2.0.lbpkg)。也可以在「从 GitHub 安装」中选择 `lantianz/lantz-vashop` 的 `langbot-v2-v0.2.0` Release。
+2. 在 LangBot 的「插件管理」选择「本地安装」，上传 [lantianz-LantzVaShop-0.2.1.lbpkg](https://github.com/lantianz/lantz-vashop/releases/download/langbot-v2-v0.2.1/lantianz-LantzVaShop-0.2.1.lbpkg)。也可以在「从 GitHub 安装」中选择 `lantianz/lantz-vashop` 的 `langbot-v2-v0.2.1` Release。
 3. 授予插件存储和主动发送消息权限，到机器人的「消息策略」启用插件。群聊按机器人的消息触发规则输入命令，例如 `@机器人 /每日商店 @群成员`。在 LangBot 的「命令前缀」里保留默认的 `!`，让这里的斜杠指令进入普通消息流程。
 4. 私聊机器人，输入 `/瓦 qq` 或 `/瓦 wx`，用本人已绑定国服账号的 QQ 或微信扫码确认。
 
@@ -26,6 +26,8 @@
 | `/商店监控 开启` / `/商店监控 关闭` | 开关定时监控；开启须在私聊中执行 |
 
 定时监控默认每天北京时间 `08:01` 查询，命中后由开启时使用的机器人发送私聊通知。通知能否送达取决于平台适配器是否支持主动私聊以及平台的消息发送规则。
+
+商店原图不可用时，插件会尝试从 [Valorant-API 公开皮肤目录](https://valorant-api.com/) 补图。两处都取不到时，卡片仍会显示皮肤名称、价格和「暂无图片」。
 
 ## 配置
 
