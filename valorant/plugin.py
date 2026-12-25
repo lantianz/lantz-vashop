@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .career import Profile
 from .client import Credentials, LoginExpired, Skin, fetch_shop
+from .intents import GroupFragments, MessageOrigins
 
 logger = logging.getLogger(__name__)
 STORAGE_PREFIX = "vashop:"
@@ -53,6 +54,8 @@ class LantzVaShop(BasePlugin):
         self.account_lock = asyncio.Lock()
         self.pending_logins: dict[str, object] = {}
         self.pending_analysis: set[str] = set()
+        self.message_origins = MessageOrigins()
+        self.group_fragments = GroupFragments()
         config = self.get_config()
         self.monitor_time = str(config.get("monitor_time", "08:01"))
         self.timezone = str(config.get("timezone", "Asia/Shanghai"))

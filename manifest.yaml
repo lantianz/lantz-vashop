@@ -4,11 +4,11 @@ metadata:
   author: lantianz
   name: LantzVaShop
   repository: https://github.com/lantianz/lantz-vashop
-  version: 0.4.2
+  version: 0.5.5
   license: AGPL-3.0-only
   compatibility:
     langbot:
-      min: '4.12.4'
+      min: '4.12.3'
   label:
     en_US: Valorant Daily Shop
     zh_Hans: 无畏契约国服每日商店
@@ -22,6 +22,15 @@ spec:
       - bot.message.send
       - models.invoke
   config:
+    - name: vision_model
+      type: llm-model-selector
+      label:
+        en_US: Image recognition model
+        zh_Hans: 图片识别模型
+      description:
+        en_US: Select a vision-capable model to handle incoming image questions. Leave empty to keep the current image handling.
+        zh_Hans: 选择支持图像输入的模型，由插件处理本轮图片和看图请求。留空时沿用原有识图流程。
+      required: false
     - name: analysis_model
       type: llm-model-selector
       label:
@@ -74,6 +83,9 @@ spec:
     EventListener:
       fromFiles:
         - components/event_listener/shop.yaml
+    Tool:
+      fromFiles:
+        - components/tools/valorant_request.yaml
 execution:
   python:
     path: valorant/plugin.py

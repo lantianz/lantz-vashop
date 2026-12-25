@@ -27,6 +27,7 @@ QQ_CALLBACK = "http://connect.qq.com"
 WX_CONNECT = "https://open.weixin.qq.com/connect/sdk/qrconnect"
 WX_POLL = "https://long.open.weixin.qq.com/connect/l/qrconnect"
 QR_SECONDS = 30
+LOGIN_MODES = {"q": "qq", "qq": "qq", "wx": "wx", "wechat": "wx", "weixin": "wx", "微信": "wx"}
 QQ_HOSTS = {"xui.ptlogin2.qq.com", "ssl.ptlogin2.qq.com", "ptlogin4.openmobile.qq.com",
             "openmobile.qq.com", "connect.qq.com", "imgcache.qq.com"}
 REDIRECT_KEYS = ("redirect_uri_key", "keystr", "key", "uikey", "superkey", "supertoken")

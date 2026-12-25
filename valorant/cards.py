@@ -18,7 +18,7 @@ FONT = Path(__file__).resolve().parent.parent / "assets" / "NotoSansSC-Regular.t
 CDN_DOMAINS = {"qq.com", "gtimg.cn", "gtimg.com", "qpic.cn", "idqqimg.com"}
 CATALOG_URL = "https://valorant-api.com/v1/weapons/skins?language=zh-CN"
 CATALOG_CDN = "media.valorant-api.com"
-IMAGE_SIZE = (247, 112)
+IMAGE_SIZE = (444, 151)
 IMAGE_BYTES = 8_000_000
 IMAGE_PIXELS = 12_000_000
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
@@ -136,38 +136,62 @@ async def catalog_icons(session: aiohttp.ClientSession) -> dict[str, str]:
         return _catalog_icons
 
 
-def render(skins: list[Skin], thumbnails: list[Image.Image | None], shop_date: date) -> bytes:
-    width, row = 880, 146
-    canvas = Image.new("RGB", (width, 130 + row * len(skins)), "#101923")
+def fit_text(draw: ImageDraw.ImageDraw, value: str, font: ImageFont.FreeTypeFont, width: int) -> str:
+    label = " ".join(value.split())
+    if draw.textlength(label, font=font) <= width:
+        return label
+    while label and draw.textlength(label + "…", font=font) > width:
+        label = label[:-1]
+    return label + "…"
+
+
+def render(skins: list[Skin], thumbnails: list[Image.Image | None], shop_date: date, owner: str = "") -> bytes:
+    width, margin, gap = 1080, 36, 20
+    header_height, tile_height = 188, 296
+    tile_width = (width - 2 * margin - gap) // 2
+    rows = (len(skins) + 1) // 2
+    height = header_height + rows * tile_height + max(0, rows - 1) * gap + margin
+    ink, paper, muted, accent = "#171717", "#FFFFFF", "#595959", "#FF4655"
+    canvas = Image.new("RGB", (width, height), "#EAEAEA")
     draw = ImageDraw.Draw(canvas)
-    title = ImageFont.truetype(str(FONT), 38)
-    name = ImageFont.truetype(str(FONT), 27)
-    price = ImageFont.truetype(str(FONT), 22)
-    draw.rectangle((28, 30, 35, 85), fill="#ff4655")
-    draw.text((54, 27), "无畏契约每日商店", fill="#ffffff", font=title)
-    draw.text((56, 78), shop_date.isoformat(), fill="#a9b9c8", font=price)
+    title = ImageFont.truetype(str(FONT), 62)
+    name = ImageFont.truetype(str(FONT), 34)
+    price = ImageFont.truetype(str(FONT), 30)
+    detail = ImageFont.truetype(str(FONT), 24)
+    draw.rectangle((0, 0, width, 161), fill=ink)
+    draw.rectangle((margin, 28, margin + 36, 33), fill=accent)
+    draw.text((margin + 52, 30), "无畏契约", font=detail, fill="#CDCDCD", anchor="lm")
+    draw.text((margin, 104), "每日商店", font=title, fill=paper, anchor="lm", stroke_width=1)
+    draw.text((width - margin, 54), shop_date.isoformat(), font=detail, fill="#CDCDCD", anchor="rm")
+    if owner.strip():
+        owner_label = fit_text(draw, owner, name, width - 2 * margin - 316)
+        draw.text((width - margin, 110), owner_label, font=name, fill=accent, anchor="rm")
     for index, (skin, icon) in enumerate(zip(skins, thumbnails, strict=True)):
-        y = 116 + row * index
-        draw.rounded_rectangle((28, y, width - 28, y + row - 12), radius=12, fill="#1d2b38")
+        row, column = divmod(index, 2)
+        x = margin + column * (tile_width + gap)
+        y = header_height + row * (tile_height + gap)
+        right = x + tile_width
+        draw.rounded_rectangle((x, y, right, y + tile_height), radius=22, fill=paper)
+        draw.rounded_rectangle((x + 12, y + 12, right - 12, y + 185), radius=13, fill="#F0F0F0")
+        for line_x in range(x + 28, right - 16, 23):
+            draw.line((line_x, y + 24, line_x, y + 174), fill="#E5E5E5")
         if icon is None:
-            draw.text((171, y + 67), "暂无图片", fill="#a9b9c8", font=price, anchor="mm")
+            draw.text((x + tile_width // 2, y + 98), "暂无预览", fill=muted, font=detail, anchor="mm")
         else:
-            x = 48 + (IMAGE_SIZE[0] - icon.width) // 2
-            canvas.paste(icon, (x, y + (134 - icon.height) // 2), icon)
-        label = skin.name.replace("\n", " ")
-        if draw.textlength(label, font=name) > 510:
-            while label and draw.textlength(label + "…", font=name) > 510:
-                label = label[:-1]
-            label += "…"
-        draw.text((319, y + 28), label, fill="#ffffff", font=name)
+            canvas.paste(icon, (x + (tile_width - icon.width) // 2, y + 98 - icon.height // 2), icon)
+        label = fit_text(draw, skin.name, name, tile_width - 42)
+        draw.text((x + 21, y + 213), label, fill=ink, font=name, anchor="lm")
         if skin.price:
-            draw.text((319, y + 76), skin.price, fill="#ffb7be", font=price)
+            amount = fit_text(draw, skin.price, price, tile_width - 72)
+            pill_width = int(draw.textlength(amount, font=price)) + 30
+            draw.rounded_rectangle((x + 21, y + 245, x + 21 + pill_width, y + 283), radius=12, fill=accent)
+            draw.text((x + 36, y + 264), amount, fill=ink, font=price, anchor="lm")
     buffer = BytesIO()
     canvas.save(buffer, format="PNG")
     return buffer.getvalue()
 
 
-async def shop_card(skins: list[Skin], shop_date: date) -> bytes:
+async def shop_card(skins: list[Skin], shop_date: date, owner: str = "") -> bytes:
     async with client(timeout=6) as session:
         images = await asyncio.gather(*(thumbnail(session, skin.image_url) for skin in skins))
         missing = [index for index, icon in enumerate(images) if icon is None]
@@ -179,4 +203,4 @@ async def shop_card(skins: list[Skin], shop_date: date) -> bytes:
             ))
             for index, icon in zip(missing, fallbacks, strict=True):
                 images[index] = icon
-    return await asyncio.to_thread(render, skins, images, shop_date)
+    return await asyncio.to_thread(render, skins, images, shop_date, owner)

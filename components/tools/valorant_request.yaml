@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: valorant_request
+  label:
+    en_US: Run a Valorant CN action
+    zh_Hans: 执行无畏契约国服操作
+  description:
+    en_US: Run a Valorant shop, account, career or skin monitoring action and reply in the current chat.
+    zh_Hans: 直接执行国服无畏契约的商店、绑定、战绩和皮肤监控操作，并在当前会话回复。
+spec:
+  parameters:
+    type: object
+    properties:
+      action:
+        type: string
+        enum:
+          - daily_shop
+          - bind_account
+          - clear_account
+          - match_report
+          - sync_career
+          - account_status
+          - share_career
+          - hide_career
+          - monitor_status
+          - monitor_list
+          - monitor_check
+          - monitor_add
+          - monitor_remove
+          - monitor_enable
+          - monitor_disable
+          - help
+        description: 具体的无畏契约国服操作。
+      login_mode:
+        type: string
+        enum: [qq, wx]
+        description: 仅绑定时可选，用户没有指定时省略。
+      matches:
+        type: integer
+        minimum: 1
+        maximum: 50
+        description: 仅分析战绩时可选，默认 25 场。
+      skin:
+        type: string
+        minLength: 1
+        maxLength: 80
+        description: 仅添加或删除监控时填写用户指定的皮肤名称或关键词。
+      target:
+        type: string
+        enum: [self, mentioned]
+        description: 查询商店、战绩或状态时可用。默认查本人。明确要查群友且消息中实际 @ 了该成员时用 mentioned。
+    required: [action]
+    additionalProperties: false
+  llm_prompt: |
+    用户用自然语言明确要求执行国服无畏契约操作时，立即调用此工具。无需用户先发送斜杠命令。
+    查今天的皮肤、今日商店 → daily_shop。QQ 或微信扫码绑定、重新绑定 → bind_account。
+    解绑、清除账号 → clear_account。分析最近几把、看战报 → match_report。
+    同步角色和战绩 → sync_career。查询角色、段位、绑定状态 → account_status。
+    允许或禁止群友查战绩 → share_career 或 hide_career。
+    看监控状态、列表、今天是否命中 → monitor_status、monitor_list 或 monitor_check。
+    添加或移除指定皮肤 → monitor_add 或 monitor_remove。开关自动通知 → monitor_enable 或 monitor_disable。
+    问这项功能怎么用 → help。只是普通聊天、打招呼或泛聊游戏时继续自然回复。
+    收到「同一人刚发的群消息」时，把它和「当前消息」一起理解。当前消息为空时直接接最近一条明确请求。当前消息改变意图时，以当前消息为准。
+    查本人时使用默认目标。查群友时，只使用当前请求文字后实际 @ 到的那一位成员，别从前文或昵称猜人。
+    选择和用户真实意图一致的一项操作。需求明确时直接调用，缺少必填信息或含义模糊时简短追问。
+    涉及绑定、解绑、战绩共享和修改监控时，只有用户明确要求执行才调用对应操作；询问用法或讨论功能不执行修改。
+    工具直接发送结果、卡片或二维码。收到「插件已向当前会话发送执行结果」或「插件已尝试发送每日商店」后立即结束本轮，此时用户无需再收一条回复，不要调用回复或管理工具。
+execution:
+  python:
+    path: valorant_request.py
+    attr: ValorantRequest

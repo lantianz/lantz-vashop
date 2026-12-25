@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import re
 from datetime import datetime
@@ -11,25 +12,27 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from langbot_plugin.api.definition.components.common.event_listener import EventListener
 from langbot_plugin.api.entities import events
-from langbot_plugin.api.entities.builtin.platform.message import At, Image, MessageChain, Plain
+from langbot_plugin.api.entities.builtin.platform.message import At, Image, MessageChain, Plain, Source
 from langbot_plugin.api.entities.context import EventContext
 from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeoutError, ConnectionClosedError
 
 from valorant.cards import shop_card
 from valorant.career import DEFAULT_MATCHES, MAX_MATCHES, load_career, summarize
 from valorant.client import LoginExpired, ShopError, client, fetch_shop
-from valorant.login import QQ_CALLBACK, QR_SECONDS, QQLogin, WeChatLogin
+from valorant.intents import MessageOrigin, ShopDeliveryUncertain, group_key, message_key
+from valorant.login import LOGIN_MODES, QQ_CALLBACK, QR_SECONDS, QQLogin, WeChatLogin
 from valorant.plugin import Account, LantzVaShop, account_key, matching_skins, skin_list
 from valorant.report import analyze, compact_summary, profile_status, render_report, report_text
+from valorant.vision import image_question, inspect_images
 
 logger = logging.getLogger(__name__)
-NEED_LOGIN = "请先私聊机器人发送 /瓦 绑定国服无畏契约账号。"
+NEED_LOGIN = "请先私聊机器人绑定国服无畏契约账号，可以说「帮我绑定」，也可以发送 /瓦。"
 MONITOR_HELP = (
     "/商店监控 添加 皮肤名\n/商店监控 删除 皮肤名\n/商店监控 列表\n"
     "/商店监控 查询\n/商店监控 开启\n/商店监控 关闭"
 )
-LOGIN_MODES = {"q": "qq", "qq": "qq", "wx": "wx", "wechat": "wx", "weixin": "wx", "微信": "wx"}
 CAREER_COMMANDS = {"/瓦战绩", "/瓦同步", "/瓦状态", "/瓦帮助"}
+SHOP_COMMANDS = {"/瓦", "/瓦绑定", "/每日商店", "/商店监控"} | CAREER_COMMANDS
 CAREER_HELP = (
     "/瓦绑定 [qq|wx]  私聊扫码绑定\n"
     "/瓦战绩 [场次] [@群友]  分析最近 1–50 场竞技或匹配\n"
@@ -89,24 +92,115 @@ def command_parts(chain: MessageChain) -> tuple[str, str, list[str]]:
 class ShopListener(EventListener):
     async def initialize(self) -> None:
         await super().initialize()
+        self.handler(events.GroupMessageReceived)(self.capture_group_fragment)
         self.handler(events.PersonNormalMessageReceived)(self.handle_message)
         self.handler(events.GroupNormalMessageReceived)(self.handle_message)
+        self.handler(events.NormalMessageResponded)(self.limit_reply)
+
+    async def capture_group_fragment(self, context: EventContext) -> None:
+        event = context.event
+        if not isinstance(event, events.GroupMessageReceived):
+            return
+        bot_uuid = await self.group_bot_uuid(context)
+        if bot_uuid:
+            plugin = cast(LantzVaShop, self.plugin)
+            key = group_key(context, bot_uuid, event)
+            plugin.group_fragments.remember_name(key, event.message_event.sender.get_name().strip())
+            if all(isinstance(part, (Plain, Source)) for part in event.message_chain):
+                text = "".join(part.text for part in event.message_chain if isinstance(part, Plain)).strip()
+                if text and not text.startswith(("/", "!", "！", "。")):
+                    plugin.group_fragments.remember(key, context.query_id, text)
+
+    async def group_bot_uuid(self, context: EventContext) -> str | None:
+        try:
+            return await context.get_bot_uuid()
+        except (ActionCallError, ActionCallTimeoutError, ConnectionClosedError) as error:
+            logger.warning("无法读取群聊来源（%s）", type(error).__name__)
+            return None
+
+    async def limit_reply(self, context: EventContext) -> None:
+        plugin = cast(LantzVaShop, self.plugin)
+        run = plugin.message_origins.get(message_key(context))
+        if run is None:
+            return
+        if run.text_replied or run.tool_state in {"running", "replied"}:
+            context.prevent_default()
+            return
+        if not context.event.response_text.strip():
+            return
+        run.text_replied = True
 
     async def handle_message(self, context: EventContext) -> None:
         event = context.event
         if not isinstance(event, (events.PersonNormalMessageReceived, events.GroupNormalMessageReceived)):
             return
-        command, argument, mentions = command_parts(event.message_chain)
-        if command not in {"/瓦", "/瓦绑定", "/每日商店", "/商店监控"} | CAREER_COMMANDS:
-            return
-        context.prevent_default()
         plugin = cast(LantzVaShop, self.plugin)
+        command, argument, mentions = command_parts(event.message_chain)
+        if isinstance(event, events.GroupNormalMessageReceived):
+            if not await self.prepare_group_message(context, plugin, event, command in SHOP_COMMANDS):
+                return
+        if command in SHOP_COMMANDS:
+            context.prevent_default()
+            try:
+                await ShopCommands().run(context, plugin, command, argument, mentions)
+            except ShopDeliveryUncertain:
+                pass
+            return
+
+        images = [part for part in event.message_chain if isinstance(part, Image)]
+        question = "".join(part.text for part in event.message_chain if isinstance(part, Plain)).strip()
+        if images and image_question(question):
+            model = plugin.get_config().get("vision_model")
+            if isinstance(model, str) and model.strip():
+                context.prevent_default()
+                answer = await inspect_images(plugin, model.strip(), images, question)
+                event.reply_message_chain = MessageChain([Plain(text=answer)])
+                return
+
+        origin = MessageOrigin.from_event(context, event)
+        if origin is not None:
+            plugin.message_origins.remember(origin)
+
+    async def prepare_group_message(
+        self, context: EventContext, plugin: LantzVaShop, event: events.GroupNormalMessageReceived,
+        is_command: bool,
+    ) -> bool:
+        earlier = []
+        if plugin.group_fragments.fragments:
+            bot_uuid = await self.group_bot_uuid(context)
+            if bot_uuid:
+                key = group_key(context, bot_uuid, event)
+                earlier = plugin.group_fragments.drain(key, context.query_id)
+        if is_command or event.user_message_alter is not None:
+            return True
+        actionable = any(
+            not isinstance(part, (At, Source)) and (not isinstance(part, Plain) or part.text.strip())
+            for part in event.message_chain
+        )
+        if earlier and all(isinstance(part, (Plain, At, Source)) for part in event.message_chain):
+            event.user_message_alter = json.dumps(
+                {"同一人刚发的群消息": earlier, "当前消息": str(event.message_chain) if actionable else ""},
+                ensure_ascii=False,
+            )
+        elif not actionable:
+            context.prevent_default()
+            return False
+        return True
+
+
+class ShopCommands:
+    async def run(
+        self, context: EventContext, plugin: LantzVaShop, command: str, argument: str,
+        mentions: list[str], bot_uuid: str | None = None, *, show_progress: bool = True,
+    ) -> None:
+        event = context.event
+        assert isinstance(event, (events.PersonNormalMessageReceived, events.GroupNormalMessageReceived))
         is_group = isinstance(event, events.GroupNormalMessageReceived)
         if is_group and command in {"/瓦", "/瓦绑定"}:
             await reply(context, "请私聊机器人使用 /瓦 绑定或清除账号。")
             return
         try:
-            bot_uuid = await context.get_bot_uuid()
+            bot_uuid = bot_uuid or await context.get_bot_uuid()
             sender = str(event.sender_id)
             key = account_key(bot_uuid, sender)
             if command in {"/瓦", "/瓦绑定"}:
@@ -115,12 +209,11 @@ class ShopListener(EventListener):
                 if argument or len(mentions) > 1 or (mentions and not is_group):
                     await reply(context, "用法：/每日商店，或在群里发送 /每日商店 @群成员。")
                     return
-                target = account_key(bot_uuid, mentions[0]) if mentions else key
-                await self.daily_shop(context, plugin, target, target != key)
+                await self.daily_shop(context, plugin, bot_uuid, mentions[0] if mentions else sender)
             elif command == "/商店监控":
                 await self.monitor(context, plugin, key, argument, bot_uuid, sender, is_group)
             else:
-                await self.career(context, plugin, command, argument, mentions, bot_uuid, key, is_group)
+                await self.career(context, plugin, command, argument, mentions, bot_uuid, key, is_group, show_progress)
         except ShopError as error:
             await reply(context, str(error))
         except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, KeyError, AttributeError,
@@ -187,13 +280,16 @@ class ShopListener(EventListener):
                     account.share_career = False
                 account.credentials = credentials
                 await plugin.save_account(key, account)
-            await reply(context, "绑定成功。发送 /每日商店 查看今日商品。")
+            await reply(context, "绑定成功。可以说「看看今天的商店」，或发送 /每日商店。")
         finally:
             if plugin.pending_logins.get(key) is request:
                 plugin.pending_logins.pop(key)
 
-    async def daily_shop(self, context: EventContext, plugin: LantzVaShop, key: str, other: bool) -> None:
-        account = await plugin.load_account(key)
+    async def daily_shop(self, context: EventContext, plugin: LantzVaShop, bot_uuid: str, target: str) -> None:
+        event = context.event
+        assert isinstance(event, (events.PersonNormalMessageReceived, events.GroupNormalMessageReceived))
+        other = target != str(event.sender_id)
+        account = await plugin.load_account(account_key(bot_uuid, target))
         if not account.credentials:
             await reply(context, "被 @ 的用户尚未绑定账号。" if other else NEED_LOGIN)
             return
@@ -207,20 +303,33 @@ class ShopListener(EventListener):
         if not skins:
             await reply(context, "今日商店暂无商品。")
             return
+        owner = ""
+        if not other:
+            owner = event.message_event.sender.get_name().strip()
+        elif isinstance(event, events.GroupNormalMessageReceived):
+            owner = next((part.display.strip() for part in event.message_chain
+                          if isinstance(part, At) and str(part.target) == target and part.display), "")
+            scope, bot, group, _ = group_key(context, bot_uuid, event)
+            owner = owner or plugin.group_fragments.member_names.get((scope, bot, group, target), "")
+        if owner == target:
+            owner = ""
+        if not owner and account.career_profile and (not other or account.share_career):
+            owner = account.career_profile.name
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         try:
-            image = image_message(await shop_card(skins, today))
+            response = MessageChain([image_message(await shop_card(skins, today, owner))])
         except (OSError, ValueError, ShopError):
-            await reply(context, f"{today.isoformat()} 每日商店\n{skin_list(skins)}")
-            return
+            response = MessageChain([Plain(text=f"{today.isoformat()} 每日商店\n{skin_list(skins)}")])
         try:
-            await context.reply(MessageChain([image]))
-        except ActionCallError:
-            await reply(context, f"{today.isoformat()} 每日商店\n{skin_list(skins)}")
+            await context.reply(response)
+        except (ActionCallError, ActionCallTimeoutError, ConnectionClosedError, TimeoutError) as error:
+            # A missing or failed acknowledgement does not prove the platform did not deliver.
+            logger.warning("无法确认每日商店回复是否送达（%s）", type(error).__name__)
+            raise ShopDeliveryUncertain from error
 
     async def career(
         self, context: EventContext, plugin: LantzVaShop, command: str, argument: str,
-        mentions: list[str], bot_uuid: str, key: str, is_group: bool,
+        mentions: list[str], bot_uuid: str, key: str, is_group: bool, show_progress: bool,
     ) -> None:
         if command == "/瓦帮助":
             await reply(context, CAREER_HELP)
@@ -273,7 +382,7 @@ class ShopListener(EventListener):
             return
         plugin.pending_analysis.add(target)
         try:
-            if command == "/瓦同步":
+            if command == "/瓦同步" and show_progress:
                 await reply(context, f"正在查询近期 {count} 场以内的竞技和匹配记录，请稍候。")
             try:
                 profile, matches, detail_count = await load_career(
