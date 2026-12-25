@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: Plugin
+metadata:
+  author: lantianz
+  name: LantzVaShop
+  repository: https://github.com/lantianz/lantz-vashop
+  version: 0.2.0
+  license: AGPL-3.0-only
+  compatibility:
+    langbot:
+      min: '4.12.4'
+  label:
+    en_US: Valorant Daily Shop
+    zh_Hans: 无畏契约国服每日商店
+  description:
+    en_US: Link a CN Valorant account with QQ or WeChat, see the daily shop, and monitor skins.
+    zh_Hans: 支持 QQ、微信扫码绑定，查询国服每日商店并监控皮肤上架。
+spec:
+  permissions:
+    capabilities:
+      - storage.plugin
+      - bot.message.send
+  config:
+    - name: default_login_mode
+      type: select
+      label:
+        en_US: Default QR login
+        zh_Hans: 默认扫码方式
+      default: qq
+      options:
+        - name: qq
+          label:
+            en_US: QQ
+            zh_Hans: QQ
+        - name: wx
+          label:
+            en_US: WeChat
+            zh_Hans: 微信
+    - name: monitor_time
+      type: string
+      label:
+        en_US: Daily monitoring time (HH:MM)
+        zh_Hans: 每日监控时间（HH:MM）
+      default: '08:01'
+    - name: timezone
+      type: string
+      label:
+        en_US: Monitoring time zone
+        zh_Hans: 监控时区
+      default: Asia/Shanghai
+    - name: login_callback_url
+      type: string
+      label:
+        en_US: QQ login callback (s_url)
+        zh_Hans: QQ 登录回调（s_url）
+      default: http://connect.qq.com
+    - name: login_u1_url
+      type: string
+      label:
+        en_US: QQ polling callback (u1)
+        zh_Hans: QQ 轮询回调（u1）
+      default: http://connect.qq.com
+  components:
+    EventListener:
+      fromFiles:
+        - components/event_listener/shop.yaml
+execution:
+  python:
+    path: valorant/plugin.py
+    attr: LantzVaShop

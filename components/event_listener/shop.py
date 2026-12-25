@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import base64
+import logging
+from datetime import datetime
+from typing import cast
+from zoneinfo import ZoneInfo
+
+import aiohttp
+from langbot_plugin.api.definition.components.common.event_listener import EventListener
+from langbot_plugin.api.entities import events
+from langbot_plugin.api.entities.builtin.platform.message import At, Image, MessageChain, Plain
+from langbot_plugin.api.entities.context import EventContext
+from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeoutError, ConnectionClosedError
+
+from valorant.cards import shop_card
+from valorant.client import LoginExpired, ShopError, client, fetch_shop
+from valorant.login import QQ_CALLBACK, QR_SECONDS, QQLogin, WeChatLogin
+from valorant.plugin import Account, LantzVaShop, account_key, matching_skins, skin_list
+
+logger = logging.getLogger(__name__)
+NEED_LOGIN = "请先私聊机器人发送 /瓦 绑定国服无畏契约账号。"
+MONITOR_HELP = (
+    "/商店监控 添加 皮肤名\n/商店监控 删除 皮肤名\n/商店监控 列表\n"
+    "/商店监控 查询\n/商店监控 开启\n/商店监控 关闭"
+)
+LOGIN_MODES = {"q": "qq", "qq": "qq", "wx": "wx", "wechat": "wx", "weixin": "wx", "微信": "wx"}
+
+
+async def reply(context: EventContext, text: str) -> None:
+    await context.reply(MessageChain([Plain(text=text)]))
+
+
+def image_message(data: bytes) -> Image:
+    mime = "image/jpeg" if data.startswith(b"\xff\xd8") else "image/png"
+    if data.startswith(b"GIF8"):
+        mime = "image/gif"
+    elif not data.startswith((b"\xff\xd8", b"\x89PNG\r\n\x1a\n")):
+        raise ShopError("图片数据格式异常，请稍后重试。")
+    return Image(base64=f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}")
+
+
+def command_parts(chain: MessageChain) -> tuple[str, str, list[str]]:
+    text: list[str] = []
+    mentions: list[str] = []
+    started = False
+    for part in chain:
+        if isinstance(part, Plain):
+            text.append(part.text)
+            started |= bool(part.text.strip())
+        elif started and isinstance(part, At):
+            mentions.append(str(part.target))
+    pieces = "".join(text).strip().split(maxsplit=1)
+    if not pieces:
+        return "", "", []
+    return pieces[0], pieces[1].strip() if len(pieces) > 1 else "", mentions
+
+
+class ShopListener(EventListener):
+    async def initialize(self) -> None:
+        await super().initialize()
+        self.handler(events.PersonNormalMessageReceived)(self.handle_message)
+        self.handler(events.GroupNormalMessageReceived)(self.handle_message)
+
+    async def handle_message(self, context: EventContext) -> None:
+        event = context.event
+        if not isinstance(event, (events.PersonNormalMessageReceived, events.GroupNormalMessageReceived)):
+            return
+        command, argument, mentions = command_parts(event.message_chain)
+        if command not in {"/瓦", "/每日商店", "/商店监控"}:
+            return
+        context.prevent_default()
+        plugin = cast(LantzVaShop, self.plugin)
+        is_group = isinstance(event, events.GroupNormalMessageReceived)
+        if is_group and command == "/瓦":
+            await reply(context, "请私聊机器人使用 /瓦 绑定或清除账号。")
+            return
+        try:
+            bot_uuid = await context.get_bot_uuid()
+            sender = str(event.sender_id)
+            key = account_key(bot_uuid, sender)
+            if command == "/瓦":
+                await self.bind_account(context, plugin, key, argument)
+            elif command == "/每日商店":
+                if argument or len(mentions) > 1 or (mentions and not is_group):
+                    await reply(context, "用法：/每日商店，或在群里发送 /每日商店 @群成员。")
+                    return
+                target = account_key(bot_uuid, mentions[0]) if mentions else key
+                await self.daily_shop(context, plugin, target, target != key)
+            else:
+                await self.monitor(context, plugin, key, argument, bot_uuid, sender, is_group)
+        except ShopError as error:
+            await reply(context, str(error))
+        except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, KeyError, AttributeError,
+                ActionCallError, ActionCallTimeoutError, ConnectionClosedError) as error:
+            logger.warning("商店命令执行失败（%s）", type(error).__name__)
+            await reply(context, "暂时无法完成操作，请稍后重试。")
+
+    async def bind_account(
+        self, context: EventContext, plugin: LantzVaShop, key: str, argument: str
+    ) -> None:
+        if argument in {"清除", "解绑", "clear"}:
+            async with plugin.account_lock:
+                plugin.pending_logins.pop(key, None)
+                account = await plugin.load_account(key)
+                if account.credentials or account.watchlist:
+                    await plugin.delete_plugin_storage(key)
+            await reply(context, "已清除绑定和监控设置。")
+            return
+        config = plugin.get_config()
+        default = LOGIN_MODES.get(str(config.get("default_login_mode", "qq")).strip().lower(), "qq")
+        mode = LOGIN_MODES.get(argument.lower()) if argument else default
+        if mode is None:
+            await reply(context, "用法：/瓦、/瓦 qq、/瓦 wx 或 /瓦 清除。")
+            return
+        if key in plugin.pending_logins:
+            await reply(context, "已有扫码请求，请完成扫码或发送 /瓦 清除。")
+            return
+        request = object()
+        plugin.pending_logins[key] = request
+        try:
+            async with client() as session:
+                if mode == "qq":
+                    callback = str(config.get("login_callback_url") or QQ_CALLBACK).strip()
+                    poll_callback = str(config.get("login_u1_url") or QQ_CALLBACK).strip()
+                    login = QQLogin(session, callback, poll_callback)
+                else:
+                    login = WeChatLogin(session)
+                image = await login.image()
+                if plugin.pending_logins.get(key) is not request:
+                    return
+                label = "QQ" if mode == "qq" else "微信"
+                await context.reply(MessageChain([
+                    image_message(image),
+                    Plain(text=f"请在 {QR_SECONDS} 秒内用{label}扫码并确认。绑定后，同一机器人群里的成员可以通过 @ 查询你的商店。"),
+                ]))
+                try:
+                    credentials = await login.wait()
+                except TimeoutError:
+                    if plugin.pending_logins.get(key) is request:
+                        await reply(context, "扫码等待超时，请发送 /瓦 重新获取二维码。")
+                    return
+                except ShopError:
+                    if plugin.pending_logins.get(key) is request:
+                        raise
+                    return
+            async with plugin.account_lock:
+                if plugin.pending_logins.get(key) is not request:
+                    return
+                account = await plugin.load_account(key)
+                account.credentials = credentials
+                await plugin.save_account(key, account)
+            await reply(context, "绑定成功。发送 /每日商店 查看今日商品。")
+        finally:
+            if plugin.pending_logins.get(key) is request:
+                plugin.pending_logins.pop(key)
+
+    async def daily_shop(self, context: EventContext, plugin: LantzVaShop, key: str, other: bool) -> None:
+        account = await plugin.load_account(key)
+        if not account.credentials:
+            await reply(context, "被 @ 的用户尚未绑定账号。" if other else NEED_LOGIN)
+            return
+        try:
+            skins = await fetch_shop(account.credentials)
+        except LoginExpired:
+            if not other:
+                raise
+            await reply(context, "该用户的登录已失效，请其重新绑定。")
+            return
+        if not skins:
+            await reply(context, "今日商店暂无商品。")
+            return
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        try:
+            image = image_message(await shop_card(skins, today))
+        except (OSError, ValueError, ShopError):
+            await reply(context, f"{today.isoformat()} 每日商店\n{skin_list(skins)}")
+            return
+        try:
+            await context.reply(MessageChain([image]))
+        except ActionCallError:
+            await reply(context, f"{today.isoformat()} 每日商店\n{skin_list(skins)}")
+
+    async def monitor(
+        self, context: EventContext, plugin: LantzVaShop, key: str, argument: str,
+        bot_uuid: str, sender: str, is_group: bool,
+    ) -> None:
+        parts = argument.split(maxsplit=1)
+        action = parts[0] if parts else ""
+        item = parts[1] if len(parts) > 1 else ""
+        if not action:
+            account = await plugin.load_account(key)
+            status = "已开启" if account.notify_user else "已关闭"
+            await reply(context, f"{MONITOR_HELP}\n当前{status}，每天 {plugin.monitor_time}（{plugin.timezone}）查询。")
+            return
+        if action in {"列表", "查询"} and not item:
+            account = await plugin.load_account(key)
+            if action == "列表":
+                items = "\n".join(f"• {name}" for name in account.watchlist)
+                await reply(context, items or "监控列表为空。")
+            elif not account.credentials:
+                await reply(context, NEED_LOGIN)
+            elif not account.watchlist:
+                await reply(context, "监控列表为空。先用 /商店监控 添加 皮肤名 添加一项。")
+            else:
+                skins = matching_skins(await fetch_shop(account.credentials), account.watchlist)
+                await reply(context, f"今日商店监控命中\n{skin_list(skins)}" if skins else "今日没有监控商品上架。")
+            return
+        if action not in {"添加", "删除", "开启", "关闭"} or (action in {"开启", "关闭"} and item):
+            await reply(context, MONITOR_HELP)
+            return
+        if action == "开启" and (is_group or not plugin.scheduler):
+            await reply(context, "请私聊机器人开启商店监控，通知会发到该私聊。" if is_group
+                        else "定时监控配置有误，请联系管理员。")
+            return
+        if action in {"添加", "删除"}:
+            item = item.strip().strip("\"'“”").strip()
+            if not item or len(item) > 80 or any(char in item for char in "\r\n"):
+                await reply(context, "请输入 1 至 80 个字符的皮肤名称。")
+                return
+        async with plugin.account_lock:
+            account = await plugin.load_account(key)
+            message = await self.update_monitor(plugin, key, account, action, item, bot_uuid, sender)
+        await reply(context, message)
+
+    async def update_monitor(
+        self, plugin: LantzVaShop, key: str, account: Account, action: str,
+        item: str, bot_uuid: str, sender: str,
+    ) -> str:
+        if not account.credentials:
+            return NEED_LOGIN
+        if action == "添加":
+            if item in account.watchlist:
+                return f"已在监控列表中：{item}"
+            if len(account.watchlist) >= 50:
+                return "监控列表最多保存 50 项，请先删除一项。"
+            account.watchlist.append(item)
+            message = f"已添加监控：{item}"
+        elif action == "删除":
+            if item not in account.watchlist:
+                return f"监控列表中没有：{item}"
+            account.watchlist.remove(item)
+            message = f"已删除监控：{item}"
+        elif action == "开启":
+            account.notify_bot = bot_uuid
+            account.notify_user = sender
+            message = f"自动监控已开启，每天 {plugin.monitor_time}（{plugin.timezone}）查询。"
+        else:
+            account.notify_bot = ""
+            account.notify_user = ""
+            message = "自动监控已关闭。"
+        await plugin.save_account(key, account)
+        return message

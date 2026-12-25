@@ -1,0 +1,4 @@
+aiohttp>=3.11,<4
+APScheduler>=3.11,<4
+Pillow>=11.2,<13
+tzdata
