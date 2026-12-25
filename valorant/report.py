@@ -58,6 +58,34 @@ def profile_status(profile: Profile, title: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def report_text(profile: Profile, stats: dict, analysis: str) -> str:
+    metadata = " · ".join(part for part in (
+        profile.name, profile.tier, f"{profile.level} 级" if profile.level else "",
+    ) if part)
+    lines = [line for line in ("无畏契约战绩报告", metadata, compact_summary(stats)) if line]
+    if stats["agents"]:
+        lines.extend(["", "英雄表现"])
+        for name, row in list(stats["agents"].items())[:5]:
+            lines.append(f"{name}  {row['games']} 场 · 胜率 {display(row['win_rate'], '%')}"
+                         f" · KDA {display(row['ratio'])} · ACS {display(row['acs'])}")
+    if stats["maps"]:
+        lines.extend(["", "地图表现"])
+        for name, row in list(stats["maps"].items())[:8]:
+            lines.append(f"{name}  {row['games']} 场 · 胜率 {display(row['win_rate'], '%')}")
+    if stats["recent"]:
+        lines.extend(["", "近期走势（由近到远）", " · ".join(stats["recent"])])
+    lines.extend(["", f"已取得 {stats['detail_count']}/{stats['games']} 场记分板"])
+    if stats["friends"]:
+        lines.extend(["", "开黑队友排行（共同出场至少两次）"])
+        for index, friend in enumerate(stats["friends"], 1):
+            lines.append(f"{index}. {friend['name']}  {friend['games']} 场 · KDA {display(friend['ratio'])}"
+                         f" · ACS {display(friend['acs'])} · 爆头率 {display(friend['headshot'], '%')}"
+                         f" · 综合分 {display(friend['score'])}")
+    if analysis:
+        lines.extend(["", "AI 战绩分析", analysis])
+    return "\n".join(lines)
+
+
 def final_analysis(body: str) -> str:
     parts: list[str] = []
     depth = 0

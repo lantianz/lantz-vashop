@@ -19,7 +19,7 @@ from valorant.career import DEFAULT_MATCHES, MAX_MATCHES, load_career, summarize
 from valorant.client import LoginExpired, ShopError, client, fetch_shop
 from valorant.login import QQ_CALLBACK, QR_SECONDS, QQLogin, WeChatLogin
 from valorant.plugin import Account, LantzVaShop, account_key, matching_skins, skin_list
-from valorant.report import analyze, compact_summary, profile_status
+from valorant.report import analyze, compact_summary, profile_status, report_text
 
 logger = logging.getLogger(__name__)
 NEED_LOGIN = "请先私聊机器人发送 /瓦 绑定国服无畏契约账号。"
@@ -267,13 +267,6 @@ class ShopListener(EventListener):
         if command == "/瓦状态" and account.career_profile:
             await reply(context, profile_status(account.career_profile, "无畏契约账号"))
             return
-        model = ""
-        if command == "/瓦战绩":
-            selected_model = plugin.get_config().get("analysis_model")
-            if not isinstance(selected_model, str) or not selected_model.strip():
-                await reply(context, "请在 LangBot 插件配置中选择「战绩分析模型」。")
-                return
-            model = selected_model.strip()
         if target in plugin.pending_analysis:
             await reply(context, "该账号已有战绩查询正在进行，请稍后再试。")
             return
@@ -305,20 +298,26 @@ class ShopListener(EventListener):
             if not matches:
                 await reply(context, "暂无近期竞技或匹配记录。")
                 return
-            try:
-                analysis = await analyze(plugin, model, profile, stats)
-            except ActionCallError as error:
-                analysis = analysis_call_error(error)
-            except (ActionCallTimeoutError, TimeoutError):
-                analysis = ANALYSIS_TIMEOUT
-            except ConnectionClosedError:
-                analysis = ANALYSIS_DISCONNECTED
-            except ValueError:
-                analysis = "模型请求或响应格式异常。请查看 LangBot 服务日志。"
+            model = plugin.get_config().get("analysis_model")
+            analysis = ""
+            if isinstance(model, str) and model.strip():
+                try:
+                    analysis = await analyze(plugin, model.strip(), profile, stats)
+                except ActionCallError as error:
+                    analysis = analysis_call_error(error)
+                except (ActionCallTimeoutError, TimeoutError):
+                    analysis = ANALYSIS_TIMEOUT
+                except ConnectionClosedError:
+                    analysis = ANALYSIS_DISCONNECTED
+                except ValueError:
+                    analysis = "模型请求或响应格式异常。请查看 LangBot 服务日志。"
+                else:
+                    if not analysis:
+                        analysis = "模型未返回可用的分析正文。请检查所选模型。"
             latest = await plugin.load_account(target)
             if latest.credentials != account.credentials or (other and not latest.share_career):
                 raise ShopError("账号绑定或共享状态已更新，请重新查询。")
-            await reply(context, analysis or "模型未返回可用的分析正文。请检查所选模型。")
+            await reply(context, report_text(profile, stats, analysis))
         finally:
             plugin.pending_analysis.discard(target)
 
