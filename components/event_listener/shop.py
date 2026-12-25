@@ -37,6 +37,24 @@ CAREER_HELP = (
     "/瓦状态 [@群友]  查看绑定、段位和已同步统计\n"
     "/瓦同步 公开 / 私密  私聊开启或关闭群友查询"
 )
+ANALYSIS_TIMEOUT = "模型调用超时。请稍后重试，或选择响应更快的模型。"
+ANALYSIS_DISCONNECTED = "LangBot 插件连接已断开。请检查 Plugin Runtime。"
+
+
+def analysis_call_error(error: ActionCallError) -> str:
+    message = error.message.removeprefix("ActionCallError: ")
+    if (
+        "models.invoke" in (error.data.get("denied_capabilities") or [])
+        or message.startswith("Plugin capability has not been granted")
+    ):
+        return "插件缺少调用模型权限。请在 LangBot 插件权限中授权。"
+    if message.startswith("LLM model with llm_model_uuid ") and message.endswith(" not found"):
+        return "所选模型在当前工作区不可用。请在插件配置中重新选择战绩分析模型。"
+    if message.startswith("ActionCallTimeoutError: "):
+        return ANALYSIS_TIMEOUT
+    if message.startswith("ConnectionClosedError: "):
+        return ANALYSIS_DISCONNECTED
+    return "模型调用失败。请在 LangBot 模型设置中测试所选模型，并查看服务日志。"
 
 
 async def reply(context: EventContext, text: str) -> None:
@@ -286,10 +304,17 @@ class ShopListener(EventListener):
             if isinstance(model, str) and model.strip():
                 try:
                     analysis = await analyze(plugin, model.strip(), profile, stats)
-                except (ActionCallError, ActionCallTimeoutError, ConnectionClosedError, ValueError, TimeoutError) as error:
-                    logger.info("战绩模型暂不可用（%s）", type(error).__name__)
-                if not analysis:
-                    analysis = "暂时无法生成 AI 分析，本报告已保留实际对局统计。"
+                except ActionCallError as error:
+                    analysis = analysis_call_error(error)
+                except (ActionCallTimeoutError, TimeoutError):
+                    analysis = ANALYSIS_TIMEOUT
+                except ConnectionClosedError:
+                    analysis = ANALYSIS_DISCONNECTED
+                except ValueError:
+                    analysis = "模型请求或响应格式异常。请查看 LangBot 服务日志。"
+                else:
+                    if not analysis:
+                        analysis = "模型未返回可用文本。请检查所选模型。"
             latest = await plugin.load_account(target)
             if latest.credentials != account.credentials or (other and not latest.share_career):
                 raise ShopError("账号绑定或共享状态已更新，请重新查询。")
