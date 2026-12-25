@@ -28,17 +28,33 @@ from valorant.vision import image_question, inspect_images
 logger = logging.getLogger(__name__)
 NEED_LOGIN = "请先私聊机器人绑定国服无畏契约账号，可以说「帮我绑定」，也可以发送 /瓦。"
 MONITOR_HELP = (
-    "/商店监控 添加 皮肤名\n/商店监控 删除 皮肤名\n/商店监控 列表\n"
-    "/商店监控 查询\n/商店监控 开启\n/商店监控 关闭"
+    "/商店监控 添加 皮肤名  添加监控\n"
+    "/商店监控 删除 皮肤名  删除监控\n"
+    "/商店监控 列表  查看已监控的皮肤\n"
+    "/商店监控 查询  查看今天是否有监控皮肤上架\n"
+    "/商店监控 开启  私聊开启定时通知\n"
+    "/商店监控 关闭  关闭定时通知"
 )
-CAREER_COMMANDS = {"/瓦战绩", "/瓦同步", "/瓦状态", "/瓦帮助"}
-SHOP_COMMANDS = {"/瓦", "/瓦绑定", "/每日商店", "/商店监控"} | CAREER_COMMANDS
+SHOP_COMMANDS = {"/瓦", "/瓦绑定", "/每日商店", "/商店监控", "/瓦战绩", "/瓦同步", "/瓦状态", "/瓦帮助"}
 CAREER_HELP = (
-    "/瓦绑定 [qq|wx]  私聊扫码绑定\n"
-    "/瓦战绩 [场次] [@群友]  分析最近 1–50 场竞技或匹配\n"
-    "/瓦同步  同步角色与近 20 场统计\n"
-    "/瓦状态 [@群友]  查看绑定、段位和已同步统计\n"
-    "/瓦同步 公开 / 私密  私聊开启或关闭群友查询"
+    "/瓦状态 [@群友]  查看角色和已同步统计\n"
+    f"/瓦战绩 [场次] [@群友]  分析近期战绩，默认 {DEFAULT_MATCHES} 场，可填 1–{MAX_MATCHES} 场\n"
+    "/瓦同步  私聊同步角色与近 20 场统计\n"
+    "/瓦同步 公开、/瓦同步 私密  私聊开启或关闭群友查询状态和战绩"
+)
+SHOP_HELP = (
+    "无畏契约命令\n"
+    "/瓦帮助  查看所有命令\n\n"
+    "账号绑定（私聊）\n"
+    "/瓦 [qq 或 wx]  扫码绑定，省略参数使用默认方式\n"
+    "/瓦绑定  同 /瓦，也支持相同参数\n"
+    "/瓦 清除  解除绑定并清除监控\n\n"
+    "每日商店与监控\n"
+    "/每日商店 [@群友]  查看本人或已绑定群友的商店\n"
+    "/商店监控  查看监控用法和状态\n"
+    f"{MONITOR_HELP}\n\n"
+    f"账号状态与战绩\n{CAREER_HELP}\n\n"
+    "群聊按机器人触发规则操作。查群友时在命令末尾 @ 一人。"
 )
 ANALYSIS_TIMEOUT = "模型调用超时。请稍后重试，或选择响应更快的模型。"
 ANALYSIS_DISCONNECTED = "LangBot 插件连接已断开。请检查 Plugin Runtime。"
@@ -199,6 +215,9 @@ class ShopCommands:
             await reply(context, "请私聊机器人使用 /瓦 绑定或清除账号。")
             return
         try:
+            if command == "/瓦帮助":
+                await reply(context, SHOP_HELP)
+                return
             bot_uuid = bot_uuid or await context.get_bot_uuid()
             sender = str(event.sender_id)
             key = account_key(bot_uuid, sender)
@@ -256,7 +275,7 @@ class ShopCommands:
                 label = "QQ" if mode == "qq" else "微信"
                 await context.reply(MessageChain([
                     image_message(image),
-                    Plain(text=f"请在 {QR_SECONDS} 秒内用{label}扫码并确认。绑定后，同一机器人群里的成员可以通过 @ 查询你的商店。"),
+                    Plain(text=f"请在 {QR_SECONDS} 秒内用{label}扫码并确认。绑定后，同一机器人群里的成员可以通过 @ 查询你的商店，卡片会显示可获取的游戏名。"),
                 ]))
                 try:
                     credentials = await login.wait()
@@ -288,7 +307,8 @@ class ShopCommands:
         event = context.event
         assert isinstance(event, (events.PersonNormalMessageReceived, events.GroupNormalMessageReceived))
         other = target != str(event.sender_id)
-        account = await plugin.load_account(account_key(bot_uuid, target))
+        key = account_key(bot_uuid, target)
+        account = await plugin.load_account(key)
         if not account.credentials:
             await reply(context, "被 @ 的用户尚未绑定账号。" if other else NEED_LOGIN)
             return
@@ -302,20 +322,16 @@ class ShopCommands:
         if not skins:
             await reply(context, "今日商店暂无商品。")
             return
-        owner = ""
-        if not other or account.share_career:
-            profile = account.career_profile
-            if not profile or not profile.name:
-                try:
-                    profile, _, _ = await load_career(account.credentials, 0)
-                except (aiohttp.ClientError, TimeoutError, ShopError, ValueError, TypeError, AttributeError):
-                    profile = None
-                latest = await plugin.load_account(account_key(bot_uuid, target))
-                if latest.credentials != account.credentials:
-                    raise ShopError("账号绑定已更新，请重新查询。")
-                if other and not latest.share_career:
-                    profile = None
-            owner = profile.name if profile else ""
+        profile = account.career_profile
+        if not profile or not profile.name:
+            try:
+                profile, _, _ = await load_career(account.credentials, 0)
+            except (aiohttp.ClientError, TimeoutError, ShopError, ValueError, TypeError, AttributeError):
+                profile = None
+        latest = await plugin.load_account(key)
+        if latest.credentials != account.credentials:
+            raise ShopError("账号绑定已更新，请重新查询。")
+        owner = profile.name if profile else ""
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         try:
             response = MessageChain([image_message(await shop_card(skins, today, owner))])
@@ -332,9 +348,6 @@ class ShopCommands:
         self, context: EventContext, plugin: LantzVaShop, command: str, argument: str,
         mentions: list[str], bot_uuid: str, key: str, is_group: bool, show_progress: bool,
     ) -> None:
-        if command == "/瓦帮助":
-            await reply(context, CAREER_HELP)
-            return
         if (mentions and (not is_group or len(mentions) != 1 or command == "/瓦同步")
                 or command == "/瓦状态" and argument):
             await reply(context, CAREER_HELP)
