@@ -1,11 +1,11 @@
 # 无畏契约国服每日商店 · LangBot
 
-通过聊天绑定国服无畏契约账号、查看每日商店皮肤和价格，并在监控皮肤上架时接收私聊通知。插件直接连接掌上无畏契约相关接口，可独立运行。
+通过聊天绑定国服无畏契约账号、查看每日商店和近期战绩，并在监控皮肤上架时接收私聊通知。插件直接连接掌上无畏契约相关接口，可独立运行。
 
 ## 安装
 
 1. 使用 LangBot **4.12.4 或更新版本**，并启用 Plugin Runtime。
-2. 在 LangBot 的「插件管理」选择「本地安装」，上传 [lantianz-LantzVaShop-0.2.1.lbpkg](https://github.com/lantianz/lantz-vashop/releases/download/langbot-v2-v0.2.1/lantianz-LantzVaShop-0.2.1.lbpkg)。也可以在「从 GitHub 安装」中选择 `lantianz/lantz-vashop` 的 `langbot-v2-v0.2.1` Release。
+2. 在 LangBot 的「插件管理」选择「本地安装」，上传 [lantianz-LantzVaShop-0.3.0.lbpkg](https://github.com/lantianz/lantz-vashop/releases/download/langbot-v2-v0.3.0/lantianz-LantzVaShop-0.3.0.lbpkg)。也可以在「从 GitHub 安装」中选择 `lantianz/lantz-vashop` 的 `langbot-v2-v0.3.0` Release。
 3. 授予插件存储和主动发送消息权限，到机器人的「消息策略」启用插件。群聊按机器人的消息触发规则输入命令，例如 `@机器人 /每日商店 @群成员`。在 LangBot 的「命令前缀」里保留默认的 `!`，让这里的斜杠指令进入普通消息流程。
 4. 私聊机器人，输入 `/瓦 qq` 或 `/瓦 wx`，用本人已绑定国服账号的 QQ 或微信扫码确认。
 
@@ -29,6 +29,22 @@
 
 商店原图不可用时，插件会尝试从 [Valorant-API 公开皮肤目录](https://valorant-api.com/) 补图。两处都取不到时，卡片仍会显示皮肤名称、价格和「暂无图片」。
 
+## 战绩分析
+
+| 命令 | 用途 |
+| --- | --- |
+| `/瓦绑定` | 与 `/瓦` 共用账号绑定，支持指定 `qq` 或 `wx` |
+| `/瓦战绩` / `/瓦战绩 10` | 分析近期竞技和匹配，默认 25 场，可指定 1–50 场 |
+| `/瓦战绩 10 @群友` | 分析该群友近期战绩 |
+| `/瓦同步` | 在私聊同步角色信息并缓存近 20 场汇总 |
+| `/瓦状态` / `/瓦状态 @群友` | 查看角色、段位和已同步的汇总 |
+| `/瓦同步 公开` / `/瓦同步 私密` | 在私聊开启或关闭同一机器人下的群友查询，默认关闭 |
+| `/瓦帮助` | 查看战绩命令 |
+
+使用已有的绑定即可尝试战绩查询。如果掌瓦提示凭证失效，使用原登录方式重新扫码。战报包含胜率、KDA、ACS、英雄、地图和近期走势。掌瓦提供记分板时，还可统计爆头率并对共同出场至少两次的好友排名。
+
+在插件配置中选择「战绩分析模型」并授予「调用模型」权限，可生成 AI 点评和训练建议。模型接收段位、战绩汇总和编号后的队友统计。模型未配置或调用失败时仍会生成基础战报，图片发送失败时自动回复文字。
+
 ## 配置
 
 | 配置项 | 默认值 | 说明 |
@@ -44,3 +60,5 @@
 ## 许可证及来源
 
 QQ、微信扫码与商店接口移植自 GuJi08233 的 [astrbot_plugin_val_shop v3.2.6](https://github.com/GuJi08233/astrbot_plugin_val_shop/tree/55bb649585bc39a3d775a95da01e1a099d7dd499)，已改用 LangBot 的事件、消息和存储接口。代码按 [GNU AGPL-3.0](LICENSE) 发布。随包附带的 Noto Sans SC 字体使用 [SIL Open Font License 1.1](assets/OFL-NotoSansSC.txt)。
+
+战绩查询与分析参考 [astrbot_plugin_valorant_analysis](https://github.com/wuche-2453198/astrbot_plugin_valorant_analysis/tree/1aae13042590d0ad2c9c94515e7e6ad107d5d887)，保留 [AstrBot Community 的 MIT 版权声明](LICENSE-valorant-analysis.txt)。

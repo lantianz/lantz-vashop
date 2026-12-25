@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
+import re
 from datetime import datetime
 from typing import cast
 from zoneinfo import ZoneInfo
@@ -14,9 +16,11 @@ from langbot_plugin.api.entities.context import EventContext
 from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeoutError, ConnectionClosedError
 
 from valorant.cards import shop_card
+from valorant.career import DEFAULT_MATCHES, MAX_MATCHES, load_career, summarize
 from valorant.client import LoginExpired, ShopError, client, fetch_shop
 from valorant.login import QQ_CALLBACK, QR_SECONDS, QQLogin, WeChatLogin
 from valorant.plugin import Account, LantzVaShop, account_key, matching_skins, skin_list
+from valorant.report import analyze, compact_summary, profile_status, render_report, report_text
 
 logger = logging.getLogger(__name__)
 NEED_LOGIN = "请先私聊机器人发送 /瓦 绑定国服无畏契约账号。"
@@ -25,6 +29,14 @@ MONITOR_HELP = (
     "/商店监控 查询\n/商店监控 开启\n/商店监控 关闭"
 )
 LOGIN_MODES = {"q": "qq", "qq": "qq", "wx": "wx", "wechat": "wx", "weixin": "wx", "微信": "wx"}
+CAREER_COMMANDS = {"/瓦战绩", "/瓦同步", "/瓦状态", "/瓦帮助"}
+CAREER_HELP = (
+    "/瓦绑定 [qq|wx]  私聊扫码绑定\n"
+    "/瓦战绩 [场次] [@群友]  分析最近 1–50 场竞技或匹配\n"
+    "/瓦同步  同步角色与近 20 场统计\n"
+    "/瓦状态 [@群友]  查看绑定、段位和已同步统计\n"
+    "/瓦同步 公开 / 私密  私聊开启或关闭群友查询"
+)
 
 
 async def reply(context: EventContext, text: str) -> None:
@@ -67,19 +79,19 @@ class ShopListener(EventListener):
         if not isinstance(event, (events.PersonNormalMessageReceived, events.GroupNormalMessageReceived)):
             return
         command, argument, mentions = command_parts(event.message_chain)
-        if command not in {"/瓦", "/每日商店", "/商店监控"}:
+        if command not in {"/瓦", "/瓦绑定", "/每日商店", "/商店监控"} | CAREER_COMMANDS:
             return
         context.prevent_default()
         plugin = cast(LantzVaShop, self.plugin)
         is_group = isinstance(event, events.GroupNormalMessageReceived)
-        if is_group and command == "/瓦":
+        if is_group and command in {"/瓦", "/瓦绑定"}:
             await reply(context, "请私聊机器人使用 /瓦 绑定或清除账号。")
             return
         try:
             bot_uuid = await context.get_bot_uuid()
             sender = str(event.sender_id)
             key = account_key(bot_uuid, sender)
-            if command == "/瓦":
+            if command in {"/瓦", "/瓦绑定"}:
                 await self.bind_account(context, plugin, key, argument)
             elif command == "/每日商店":
                 if argument or len(mentions) > 1 or (mentions and not is_group):
@@ -87,8 +99,10 @@ class ShopListener(EventListener):
                     return
                 target = account_key(bot_uuid, mentions[0]) if mentions else key
                 await self.daily_shop(context, plugin, target, target != key)
-            else:
+            elif command == "/商店监控":
                 await self.monitor(context, plugin, key, argument, bot_uuid, sender, is_group)
+            else:
+                await self.career(context, plugin, command, argument, mentions, bot_uuid, key, is_group)
         except ShopError as error:
             await reply(context, str(error))
         except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, KeyError, AttributeError,
@@ -148,6 +162,11 @@ class ShopListener(EventListener):
                 if plugin.pending_logins.get(key) is not request:
                     return
                 account = await plugin.load_account(key)
+                if account.credentials and (
+                    account.credentials.user_id != credentials.user_id or account.credentials.mode != credentials.mode
+                ):
+                    account.career_profile = None
+                    account.share_career = False
                 account.credentials = credentials
                 await plugin.save_account(key, account)
             await reply(context, "绑定成功。发送 /每日商店 查看今日商品。")
@@ -180,6 +199,109 @@ class ShopListener(EventListener):
             await context.reply(MessageChain([image]))
         except ActionCallError:
             await reply(context, f"{today.isoformat()} 每日商店\n{skin_list(skins)}")
+
+    async def career(
+        self, context: EventContext, plugin: LantzVaShop, command: str, argument: str,
+        mentions: list[str], bot_uuid: str, key: str, is_group: bool,
+    ) -> None:
+        if command == "/瓦帮助":
+            await reply(context, CAREER_HELP)
+            return
+        if (mentions and (not is_group or len(mentions) != 1 or command == "/瓦同步")
+                or command == "/瓦状态" and argument):
+            await reply(context, CAREER_HELP)
+            return
+        if command == "/瓦同步":
+            if is_group:
+                await reply(context, "请私聊机器人执行 /瓦同步。")
+                return
+            if argument in {"公开", "私密"}:
+                async with plugin.account_lock:
+                    account = await plugin.load_account(key)
+                    if not account.credentials:
+                        raise ShopError(NEED_LOGIN)
+                    account.share_career = argument == "公开"
+                    await plugin.save_account(key, account)
+                await reply(context, "已允许群友查询战绩。" if account.share_career else "已关闭群友查询战绩。")
+                return
+            if argument:
+                await reply(context, CAREER_HELP)
+                return
+        count = DEFAULT_MATCHES
+        if command == "/瓦战绩" and argument:
+            if not re.fullmatch(r"[0-9]{1,2}", argument) or not 1 <= int(argument) <= MAX_MATCHES:
+                await reply(context, f"用法：/瓦战绩 [1–{MAX_MATCHES}] [@群友]")
+                return
+            count = int(argument)
+        if command == "/瓦同步":
+            count = 20
+        elif command == "/瓦状态":
+            count = 0
+
+        target = account_key(bot_uuid, mentions[0]) if mentions else key
+        other = target != key
+        account = await plugin.load_account(target)
+        if other and not account.share_career:
+            await reply(context, "该用户尚未开启群友查询战绩。")
+            return
+        if not account.credentials:
+            await reply(context, NEED_LOGIN)
+            return
+        if command == "/瓦状态" and account.career_profile:
+            await reply(context, profile_status(account.career_profile, "无畏契约账号"))
+            return
+        if target in plugin.pending_analysis:
+            await reply(context, "该账号已有战绩查询正在进行，请稍后再试。")
+            return
+        plugin.pending_analysis.add(target)
+        try:
+            if count:
+                await reply(context, f"正在查询近期 {count} 场以内的竞技和匹配记录，请稍候。")
+            try:
+                profile, matches, detail_count = await load_career(
+                    account.credentials, count, details=command == "/瓦战绩"
+                )
+            except LoginExpired:
+                if other:
+                    raise ShopError("该用户的战绩登录已失效，请其重新绑定。") from None
+                raise
+            stats = summarize(matches, detail_count)
+            async with plugin.account_lock:
+                latest = await plugin.load_account(target)
+                if latest.credentials != account.credentials or (other and not latest.share_career):
+                    raise ShopError("账号绑定或共享状态已更新，请重新查询。")
+                if not other and command == "/瓦同步":
+                    profile.summary = compact_summary(stats)
+                    latest.career_profile = profile
+                    await plugin.save_account(target, latest)
+
+            if command != "/瓦战绩":
+                await reply(context, profile_status(profile, "角色同步完成" if count else "无畏契约账号"))
+                return
+            if not matches:
+                await reply(context, "暂无近期竞技或匹配记录。")
+                return
+            model = plugin.get_config().get("analysis_model")
+            analysis = ""
+            if isinstance(model, str) and model.strip():
+                try:
+                    analysis = await analyze(plugin, model.strip(), profile, stats)
+                except (ActionCallError, ActionCallTimeoutError, ConnectionClosedError, ValueError, TimeoutError) as error:
+                    logger.info("战绩模型暂不可用（%s）", type(error).__name__)
+                if not analysis:
+                    analysis = "暂时无法生成 AI 分析，本报告已保留实际对局统计。"
+            latest = await plugin.load_account(target)
+            if latest.credentials != account.credentials or (other and not latest.share_career):
+                raise ShopError("账号绑定或共享状态已更新，请重新查询。")
+            text = report_text(profile, stats, analysis)
+            try:
+                image = image_message(await asyncio.to_thread(render_report, text))
+                await context.reply(MessageChain([image]))
+            except (OSError, ValueError, ShopError, ActionCallError):
+                for start in range(0, len(text), 1200):
+                    await reply(context, text[start:start + 1200])
+        finally:
+            plugin.pending_analysis.discard(target)
 
     async def monitor(
         self, context: EventContext, plugin: LantzVaShop, key: str, argument: str,

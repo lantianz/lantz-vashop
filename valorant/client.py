@@ -35,6 +35,7 @@ class Credentials:
     mode: str
     openid: str = ""
     uin: str = ""
+    access_token: str = ""
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ async def app_post(
     if cookie:
         headers["Cookie"] = cookie
     async with session.post(MVAL + path, headers=headers, json=payload, allow_redirects=False) as response:
-        if response.status in (401, 403) and path.endswith("/user_store"):
+        if response.status in (401, 403) and cookie and "/go/auth/" not in path:
             raise LoginExpired("登录已失效，请私聊机器人重新发送 /瓦 绑定。")
         response.raise_for_status()
         result = await response.json(content_type=None)
@@ -91,7 +92,9 @@ def login_payload(mode: str, **extra) -> dict:
     }
 
 
-def credentials_from(result: dict, mode: str, *, openid: str = "") -> Credentials:
+def credentials_from(
+    result: dict, mode: str, *, openid: str = "", access_token: str = ""
+) -> Credentials:
     data = result.get("data") or {}
     info = data.get("login_info") or {}
     if result.get("result", 0) != 0 or info.get("result", 0) != 0:
@@ -100,12 +103,15 @@ def credentials_from(result: dict, mode: str, *, openid: str = "") -> Credential
     ticket = info.get("wt")
     if not user_id or not isinstance(ticket, str) or not ticket:
         raise ShopError("游戏接口未返回有效登录凭证，请重新扫码。")
-    return Credentials(str(user_id), ticket, mode, openid or str(info.get("openid") or ""),
-                       str(info.get("uin") or ""))
+    return Credentials(
+        str(user_id), ticket, mode, openid or str(info.get("openid") or ""),
+        str(info.get("uin") or ""), access_token or str(info.get("access_token") or ""),
+    )
 
 
-def shop_cookie(auth: Credentials) -> str:
-    values = {"clientType": "9", "openid": auth.openid or "null", "access_token": "null",
+def account_cookie(auth: Credentials, *, include_access_token: bool = False) -> str:
+    token = auth.access_token if include_access_token else ""
+    values = {"clientType": "9", "openid": auth.openid or "null", "access_token": token or "null",
               "userId": auth.user_id, "accountType": "5", "tid": auth.ticket}
     if auth.mode == "qq":
         values.update({"uin": f"o{auth.uin or '0'}", "appid": QQ_APP_ID, "acctype": "qc"})
@@ -140,7 +146,7 @@ def parse_shop(result: dict) -> list[Skin]:
 
 
 async def fetch_shop(auth: Credentials) -> list[Skin]:
-    cookie = shop_cookie(auth)
+    cookie = account_cookie(auth)
     async with client(timeout=8) as session:
         for attempt in range(3):
             try:

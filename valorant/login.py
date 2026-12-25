@@ -201,7 +201,7 @@ class QQLogin:
                 }),
                 cookie="clientType=9; openid=null; access_token=null",
             )
-        return credentials_from(result, "qq", openid=auth["openid"])
+        return credentials_from(result, "qq", openid=auth["openid"], access_token=auth["access_token"])
 
     async def resolve(self, redirect: str, headers: dict[str, str]) -> dict[str, str]:
         fields = redirect_params(redirect)

@@ -4,7 +4,7 @@ metadata:
   author: lantianz
   name: LantzVaShop
   repository: https://github.com/lantianz/lantz-vashop
-  version: 0.2.1
+  version: 0.3.0
   license: AGPL-3.0-only
   compatibility:
     langbot:
@@ -13,14 +13,24 @@ metadata:
     en_US: Valorant Daily Shop
     zh_Hans: 无畏契约国服每日商店
   description:
-    en_US: Link a CN Valorant account with QQ or WeChat, see the daily shop, and monitor skins.
-    zh_Hans: 支持 QQ、微信扫码绑定，查询国服每日商店并监控皮肤上架。
+    en_US: Link a CN Valorant account, monitor the daily shop, and analyze recent matches.
+    zh_Hans: 支持国服扫码绑定、每日商店、皮肤监控和 AI 战绩分析。
 spec:
   permissions:
     capabilities:
       - storage.plugin
       - bot.message.send
+      - models.invoke
   config:
+    - name: analysis_model
+      type: llm-model-selector
+      label:
+        en_US: Match analysis model
+        zh_Hans: 战绩分析模型
+      description:
+        en_US: Select a model to include AI analysis in match reports. Match statistics are available without a model.
+        zh_Hans: 选择用于生成战绩点评的模型。留空时仍可查看基础统计。
+      required: false
     - name: default_login_mode
       type: select
       label:

@@ -13,6 +13,7 @@ from langbot_plugin.api.entities.builtin.platform.message import MessageChain, P
 from langbot_plugin.entities.io.errors import ActionCallError
 from pydantic import BaseModel, Field
 
+from .career import Profile
 from .client import Credentials, LoginExpired, Skin, fetch_shop
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,8 @@ class Account(BaseModel):
     watchlist: list[str] = Field(default_factory=list)
     notify_bot: str = ""
     notify_user: str = ""
+    career_profile: Profile | None = None
+    share_career: bool = False
 
 
 def account_key(bot_uuid: str, sender_id: str) -> str:
@@ -49,6 +52,7 @@ class LantzVaShop(BasePlugin):
     async def initialize(self) -> None:
         self.account_lock = asyncio.Lock()
         self.pending_logins: dict[str, object] = {}
+        self.pending_analysis: set[str] = set()
         config = self.get_config()
         self.monitor_time = str(config.get("monitor_time", "08:01"))
         self.timezone = str(config.get("timezone", "Asia/Shanghai"))
